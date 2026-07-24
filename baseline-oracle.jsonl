@@ -10354,7 +10354,7 @@
 {"card":"001093","status":"exact","work":"54937"}
 {"card":"001094","status":"exact","work":"42600"}
 {"card":"001094","status":"exact","work":"42601"}
-{"card":"001094","status":"different","work":"42602"}
+{"card":"001094","status":"exact","work":"42602"}
 {"card":"001094","status":"exact","work":"42603"}
 {"card":"001094","status":"exact","work":"42604"}
 {"card":"001094","status":"exact","work":"42606"}
