@@ -4473,7 +4473,7 @@
 {"card":"000165","status":"exact","work":"49575"}
 {"card":"000165","status":"exact","work":"49576"}
 {"card":"000165","status":"exact","work":"49577"}
-{"card":"000165","status":"different","work":"891"}
+{"card":"000165","status":"exact","work":"891"}
 {"card":"000166","status":"exact","work":"892"}
 {"card":"000168","status":"exact","work":"1060"}
 {"card":"000168","status":"exact","work":"1080"}
@@ -10208,9 +10208,9 @@
 {"card":"001059","status":"exact","work":"5080"}
 {"card":"001059","status":"exact","work":"5081"}
 {"card":"001059","status":"exact","work":"5082"}
-{"card":"001059","status":"different","work":"53506"}
+{"card":"001059","status":"exact","work":"53506"}
 {"card":"001059","status":"exact","work":"53507"}
-{"card":"001059","status":"different","work":"53508"}
+{"card":"001059","status":"exact","work":"53508"}
 {"card":"001059","status":"exact","work":"53509"}
 {"card":"001059","status":"exact","work":"53510"}
 {"card":"001059","status":"exact","work":"53933"}
