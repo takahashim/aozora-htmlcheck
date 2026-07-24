@@ -1616,7 +1616,7 @@
 {"card":"000058","status":"exact","work":"647"}
 {"card":"000061","status":"exact","work":"377"}
 {"card":"000061","status":"exact","work":"396"}
-{"card":"000061","status":"different","work":"510"}
+{"card":"000061","status":"exact","work":"510"}
 {"card":"000063","status":"exact","work":"385"}
 {"card":"000063","status":"exact","work":"58939"}
 {"card":"000064","status":"exact","work":"1043"}
