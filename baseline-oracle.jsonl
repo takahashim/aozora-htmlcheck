@@ -2757,7 +2757,7 @@
 {"card":"000096","status":"exact","work":"1120"}
 {"card":"000096","status":"exact","work":"1121"}
 {"card":"000096","status":"exact","work":"1122"}
-{"card":"000096","status":"different","work":"2093"}
+{"card":"000096","status":"exact","work":"2093"}
 {"card":"000096","status":"exact","work":"2094"}
 {"card":"000096","status":"exact","work":"2095"}
 {"card":"000096","status":"exact","work":"2096"}
