@@ -5826,7 +5826,7 @@
 {"card":"000271","status":"exact","work":"4377"}
 {"card":"000271","status":"exact","work":"4378"}
 {"card":"000271","status":"exact","work":"4381"}
-{"card":"000271","status":"different","work":"4603"}
+{"card":"000271","status":"exact","work":"4603"}
 {"card":"000272","status":"exact","work":"1805"}
 {"card":"000272","status":"different","work":"4363"}
 {"card":"000272","status":"exact","work":"4364"}
