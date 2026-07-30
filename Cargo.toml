@@ -8,6 +8,7 @@ aozora-core = { version = "0.7.1", path = "../aozora2/crates/aozora-core" }
 aozora2 = { version = "0.2.0", path = "../aozora2/crates/aozora2" }
 clap = { version = "4.6.4", features = ["derive"] }
 encoding_rs = "0.8.35"
+flate2 = "1.1.9"
 html5ever = "0.39.0"
 markup5ever_rcdom = "0.39.0"
 rayon = "1.12.0"

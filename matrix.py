@@ -288,8 +288,16 @@ def main():
     ap.add_argument("--options", action="store_true", help="変換オプションも掛ける")
     args = ap.parse_args()
 
+    # リリースバイナリが古いと「直したのに落ちる」で時間を溶かすので、毎回建て直す。
+    build = subprocess.run(
+        ["cargo", "build", "--release", "-p", "aozora2"],
+        cwd=AOZORA2.parents[2],
+        capture_output=True,
+    )
+    if build.returncode != 0:
+        sys.exit(build.stderr.decode("utf-8", "replace"))
     if not AOZORA2.exists():
-        sys.exit(f"aozora2 が見つかりません: {AOZORA2}（cargo build --release）")
+        sys.exit(f"aozora2 が見つかりません: {AOZORA2}")
 
     opts = OPTIONS if args.options else OPTIONS[:1]
     cases = [

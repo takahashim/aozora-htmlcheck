@@ -11,7 +11,7 @@ mod region;
 
 use std::collections::BTreeMap;
 use std::fs;
-use std::io::Write;
+use std::io::{Read, Write};
 use std::path::{Path, PathBuf};
 
 use clap::Parser;
@@ -55,6 +55,15 @@ struct Args {
     /// 過去の公開 HTML に対する回帰テストではこれを使う。
     #[arg(long)]
     canonical: bool,
+
+    /// 参照実装 aozora2html の出力を基準にする。build_oracle.sh で作った
+    /// ディレクトリを指定する。公開 HTML の代わりにこちらと比較する。
+    #[arg(long)]
+    oracle_dir: Option<PathBuf>,
+
+    /// ペアの一覧を "<zip> <card> <work>" 形式で出力して終了する
+    #[arg(long)]
+    list_pairs: bool,
 
     /// 1 ペアだけ処理して差分を人間向けに表示する（ZIP のパスを指定）
     #[arg(long)]
@@ -135,8 +144,21 @@ fn main() {
         ..base
     };
 
+    let check_opts = CheckOpts {
+        norm: &norm,
+        canonical: args.canonical,
+        oracle_dir: args.oracle_dir.as_deref(),
+    };
+
+    if args.list_pairs {
+        for p in collect_pairs(&args.cards) {
+            println!("{} {} {}", p.zip.display(), p.card, p.work);
+        }
+        return;
+    }
+
     if let Some(zip) = &args.explain {
-        explain(zip, &norm, args.canonical);
+        explain(zip, &check_opts);
         return;
     }
 
@@ -155,7 +177,7 @@ fn main() {
         }
     }
 
-    let outcomes: Vec<Outcome> = pairs.par_iter().map(|p| check(p, &norm, args.canonical)).collect();
+    let outcomes: Vec<Outcome> = pairs.par_iter().map(|p| check(p, &check_opts)).collect();
 
     let mut f = fs::File::create(&args.out).expect("failed to create the output file");
     for o in &outcomes {
@@ -354,12 +376,24 @@ fn revision(name: &str) -> u64 {
 }
 
 /// 1 ペアを変換し比較する
-fn check(p: &Pair, norm: &NormOpts, canonical: bool) -> Outcome {
+/// 1 ペアを検査するときの設定
+struct CheckOpts<'a> {
+    norm: &'a NormOpts,
+    /// 公開 HTML の世代差を両側から取り除く
+    canonical: bool,
+    /// 参照実装の出力を基準にする場合、そのキャッシュディレクトリ
+    oracle_dir: Option<&'a Path>,
+}
+
+fn check(p: &Pair, opts: &CheckOpts) -> Outcome {
     let mut out = Outcome {
         card: p.card.clone(),
         work: p.work.clone(),
         zip: p.zip.clone(),
-        html: p.html.clone(),
+        html: match opts.oracle_dir {
+            Some(dir) => oracle_path(dir, p),
+            None => p.html.clone(),
+        },
         status: "error",
         reference_had_decode_error: false,
         ambiguous_pairing: p.ambiguous,
@@ -369,7 +403,7 @@ fn check(p: &Pair, norm: &NormOpts, canonical: bool) -> Outcome {
         error: None,
     };
 
-    let (generated, reference, had_err) = match load(p) {
+    let (generated, reference, had_err) = match load(p, opts.oracle_dir) {
         Ok(v) => v,
         Err(e) => {
             out.error = Some(e);
@@ -382,14 +416,15 @@ fn check(p: &Pair, norm: &NormOpts, canonical: bool) -> Outcome {
     // ここで打ち切らずに必ず算出する（打ち切ると存在しない領域まで
     // 「一致」と数えてしまい、領域別の母数が狂う）。
     let (encoded, _, _) = SHIFT_JIS.encode(&generated);
-    let byte_equal = !canonical
-        && fs::read(&p.html).is_ok_and(|raw| encoded.as_ref() == raw.as_slice());
+    let byte_equal = !opts.canonical
+        && read_reference_bytes(p, opts.oracle_dir)
+            .is_some_and(|raw| encoded.as_ref() == raw.as_slice());
 
-    let (mut rtree, rdoctype) = parse_document_tree(&reference, norm);
-    let (mut gtree, gdoctype) = parse_document_tree(&generated, norm);
+    let (mut rtree, rdoctype) = parse_document_tree(&reference, opts.norm);
+    let (mut gtree, gdoctype) = parse_document_tree(&generated, opts.norm);
     out.doctype_equal = rdoctype == gdoctype;
     // 世代差は参照側・生成側の両方から同じ手順で取り除く
-    if canonical {
+    if opts.canonical {
         canonical::canonicalize(&mut rtree);
         canonical::canonicalize(&mut gtree);
     }
@@ -435,19 +470,43 @@ fn check(p: &Pair, norm: &NormOpts, canonical: bool) -> Outcome {
 }
 
 /// ZIP を読んで変換し、参照 HTML をデコードして返す
-fn load(p: &Pair) -> Result<(String, String, bool), String> {
+fn load(p: &Pair, oracle_dir: Option<&Path>) -> Result<(String, String, bool), String> {
     let bytes = aozora_core::zip::read_first_txt_from_zip(&p.zip)
         .map_err(|e| format!("ZIP を読めません: {e}"))?;
     let input = aozora_core::encoding::decode_to_utf8(&bytes);
     let generated = aozora2::html::convert(&input, &RenderOptions::new());
 
-    let raw = fs::read(&p.html).map_err(|e| format!("参照 HTML を読めません: {e}"))?;
+    let raw = read_reference_bytes(p, oracle_dir).ok_or_else(|| {
+        match oracle_dir {
+            Some(dir) => format!("基準 HTML を読めません: {}", oracle_path(dir, p).display()),
+            None => format!("参照 HTML を読めません: {}", p.html.display()),
+        }
+    })?;
     let (reference, _, had_err) = SHIFT_JIS.decode(&raw);
     Ok((generated, reference.into_owned(), had_err))
 }
 
+/// 基準側のバイト列。オラクルを使う場合は gzip を展開して返す。
+fn read_reference_bytes(p: &Pair, oracle_dir: Option<&Path>) -> Option<Vec<u8>> {
+    match oracle_dir {
+        None => fs::read(&p.html).ok(),
+        Some(dir) => {
+            let compressed = fs::read(oracle_path(dir, p)).ok()?;
+            let mut out = Vec::new();
+            flate2::read::GzDecoder::new(compressed.as_slice())
+                .read_to_end(&mut out)
+                .ok()?;
+            Some(out)
+        }
+    }
+}
+
+fn oracle_path(dir: &Path, p: &Pair) -> PathBuf {
+    dir.join(&p.card).join(format!("{}.html.gz", p.work))
+}
+
 /// 1 ペアの差分を人間向けに出力する
-fn explain(zip: &Path, norm: &NormOpts, canonical: bool) {
+fn explain(zip: &Path, opts: &CheckOpts) {
     let dir = zip.parent().expect("ZIP の親ディレクトリがありません");
     let name = zip.file_name().unwrap().to_string_lossy().to_string();
     let id = text_zip_id(&name).expect("青空文庫の命名規約に合わない ZIP です");
@@ -478,7 +537,7 @@ fn explain(zip: &Path, norm: &NormOpts, canonical: bool) {
         html,
         ambiguous: htmls.len() > 1,
     };
-    let outcome = check(&pair, norm, canonical);
+    let outcome = check(&pair, opts);
 
     println!("参照: {}", pair.html.display());
     println!("状態: {}", outcome.status);

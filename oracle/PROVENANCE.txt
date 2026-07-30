@@ -1,0 +1,17 @@
+オラクル来歴（このディレクトリの *.html.gz の出所）
+
+生成物: 参照実装 aozora2html に各コーパス .zip の本文を通した HTML（Shift_JIS）。
+判定基準: aozora2 はこの出力の byte 一致を目指す（互換モード）。公開 HTML は
+現行仕様と4割しか一致しないため基準にしない。
+
+直近の更新: 2026-07-24
+  参照実装 aozora2html: 642b76d (2024-02-02)
+  コーパス aozorabunko:  fe49dbf16e (2026-07-24)
+  件数: 17453 gz
+
+更新手順（コーパス改版時, workflow.md §5 ループD）:
+  1. zip が対応 gz より新しいものを陳腐化として検出し削除
+     （aozora-htmlcheck --list-pairs で対を出し、-nt で比較）。
+  2. ./build_oracle.sh oracle で陳腐化分＋新規分を再生成（既存はスキップ）。
+  3. --baseline-out で baseline を更新し、悪化0 を確認。
+  4. 新規作品の different は個別に診断（ループA）。
