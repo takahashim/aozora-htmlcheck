@@ -188,7 +188,8 @@ KNOWN_DIVERGENCES = {
 }
 
 
-# 変換オプション（オラクルは既定でしか回らないので、ここで押さえる）
+# 変換オプション（オラクルは既定でしか回らないので、ここで押さえる）。
+# 参照実装 bin/aozora2html と本実装の CLI で同じ綴りなので、そのまま両方へ渡す。
 OPTIONS = [
     ("既定", []),
     ("jisx0213", ["--use-jisx0213"]),
@@ -220,8 +221,10 @@ def run_case(case):
         txt.write_bytes(src)
 
         ref_out = work / "ref.html"
+        # オプションは**両方**に渡す。参照にだけ渡し忘れると、オプション経路の
+        # セルが全部「食い違い」に見える（一度そうなった）。
         r = subprocess.run(
-            ["ruby", "-Ilib", "bin/aozora2html", str(txt), str(ref_out)],
+            ["ruby", "-Ilib", "bin/aozora2html", *opt_args, str(txt), str(ref_out)],
             cwd=RUBY_IMPL,
             capture_output=True,
         )
