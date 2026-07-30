@@ -1,0 +1,343 @@
+#!/usr/bin/env python3
+"""記法 × 文脈の組み合わせを総当たりして、参照実装との Shift_JIS バイト一致を確かめる。
+
+オラクル（実文書 17,509 件）が守れるのは「コーパスに出てくる組み合わせ」だけで、
+実際に見つかる不具合はそこに無い組み合わせに集中している。たとえば
+「後方参照形の罫囲みを、ぶら下げブロックの中に置く」は全書庫で 0 件だが、
+参照実装とは食い違っていた。この表はその空白を端から埋める。
+
+    ./matrix.py                # 全セル
+    ./matrix.py --filter 傍点  # 名前で絞る
+    ./matrix.py --keep         # 食い違ったセルの入力/出力を残す
+
+判定は docs/spec-encoding.md §8.1 の定義どおり **Shift_JIS のバイト列**で行う。
+
+参照実装は不正な入力で停止する（「処理を停止します」）。その入力には正解が
+存在しないので `skip` として数え、不一致には数えない。
+"""
+
+import argparse
+import itertools
+import os
+import shutil
+import subprocess
+import sys
+import tempfile
+from concurrent.futures import ProcessPoolExecutor
+from pathlib import Path
+
+RUBY_IMPL = Path(os.environ.get("RUBY_IMPL", "../aozora2html")).resolve()
+AOZORA2 = Path(
+    os.environ.get("AOZORA2", "../aozora2/target/release/aozora2")
+).resolve()
+COMMAND_TABLE = Path("../aozora2/crates/aozora-core/data/command_table.tsv").resolve()
+
+# ---------------------------------------------------------------------------
+# 記法（本文に置く断片）
+# ---------------------------------------------------------------------------
+
+
+def style_notations():
+    """`command_table.tsv` から装飾記法を範囲形・後方参照形の両方で作る。
+
+    表を読むので、参照実装が記法を増やしたらスナップショットを取り直すだけで
+    この表も広がる（手書きの一覧を別に持たない）。
+    """
+    out = []
+    for line in COMMAND_TABLE.read_text(encoding="utf-8").splitlines():
+        if line.startswith("#") or not line.strip():
+            continue
+        word = line.split("\t")[0]
+        out.append((f"{word}:範囲", f"［＃{word}］あいう［＃{word}終わり］"))
+        out.append((f"{word}:後方", f"あいう［＃「あいう」に{word}］"))
+    return out
+
+
+# 構造・インライン系の記法。範囲形と後方参照形で挙動が分かれるものは両方置く。
+OTHER_NOTATIONS = [
+    ("ルビ", "東京《とうきょう》"),
+    ("ルビ:親文字指定", "｜東京《とうきょう》"),
+    ("ルビ:左", "東京《とうきょう》［＃「東京」の左に「とうきょう」のルビ］"),
+    ("外字:JIS", "※［＃「口＋世」、第3水準1-15-6］"),
+    ("外字:U+", "※［＃ゴシック体のハ、U+2F0B］"),
+    ("外字:未解決", "※［＃「謎の字」］"),
+    ("アクセント", "〔e'〕"),
+    ("濁点付き片仮名", "ワ゛［＃1-7-82］"),
+    ("返り点", "［＃レ］"),
+    ("訓点送り仮名", "［＃（し）］"),
+    ("画像", "［＃挿絵（fig1_1.png、横100×縦200）入る］"),
+    ("注記", "［＃なにかの注記］"),
+    ("くの字点", "あい／＼うえ"),
+    ("縦中横:範囲", "［＃縦中横］32［＃縦中横終わり］"),
+    ("縦中横:後方", "32［＃「32」は縦中横］"),
+    ("罫囲み:範囲", "［＃罫囲み］あいう［＃罫囲み終わり］"),
+    ("罫囲み:後方", "あいう［＃「あいう」は罫囲み］"),
+    ("横組み:範囲", "［＃横組み］あいう［＃横組み終わり］"),
+    ("横組み:後方", "あいう［＃「あいう」は横組み］"),
+    ("キャプション:範囲", "［＃キャプション］あいう［＃キャプション終わり］"),
+    ("キャプション:後方", "あいう［＃「あいう」はキャプション］"),
+    ("割書:範囲", "［＃割書］あいう［＃割書終わり］"),
+    ("中見出し:範囲", "［＃中見出し］あいう［＃中見出し終わり］"),
+    ("中見出し:後方", "あいう［＃「あいう」は中見出し］"),
+    ("同行大見出し:後方", "あいう［＃「あいう」は同行大見出し］"),
+    ("窓中見出し:後方", "あいう［＃「あいう」は窓中見出し］"),
+    ("大きな文字:範囲", "［＃２段階大きな文字］あいう［＃２段階大きな文字終わり］"),
+    ("小さな文字:後方", "あいう［＃「あいう」は１段階小さな文字］"),
+    ("行単位字下げ", "［＃２字下げ］あいう"),
+    ("地付き", "あいう［＃地付き］"),
+    ("字上げ", "あいう［＃３字上げ］"),
+    ("割り注", "［＃割り注］あいう［＃割り注終わり］"),
+    ("注記ルビ", "すはどり［＃「すはどり」に「※［＃「叟」、第3水準1-14-84］鳩」の注記］"),
+    ("傍記", "あ［＃「あ」に「※」の傍記］"),
+    ("左注記", "あいう［＃「あいう」の左に「ちゅう」の注記］"),
+]
+
+
+def all_notations():
+    return style_notations() + OTHER_NOTATIONS
+
+
+# ---------------------------------------------------------------------------
+# 文脈（記法を置く場所）
+# ---------------------------------------------------------------------------
+
+HEADER = ["作品名", "著者", ""]
+FOOTER = ["", "底本：「テスト」", "入力：テスト"]
+
+
+def ctx_plain(body):
+    return ["前の行。", body, "後の行。"]
+
+
+def ctx_jisage(body):
+    return ["［＃ここから２字下げ］", body, "［＃ここで字下げ終わり］"]
+
+
+def ctx_burasage(body):
+    return ["［＃ここから２字下げ、折り返して４字下げ］", body, "［＃ここで字下げ終わり］"]
+
+
+def ctx_midashi_block(body):
+    return ["［＃ここから中見出し］", body, "［＃ここで中見出し終わり］"]
+
+
+def ctx_keigakomi_block(body):
+    return ["［＃ここから罫囲み］", body, "［＃ここで罫囲み終わり］"]
+
+
+def ctx_jizume_block(body):
+    return ["［＃ここから１０字詰め］", body, "［＃ここで字詰め終わり］"]
+
+
+def ctx_annotation_range(body):
+    return ["［＃注記付き］" + body + "［＃「ちゅう」の注記付き終わり］"]
+
+
+def ctx_inside_ruby_base(body):
+    return ["｜" + body + "《るび》"]
+
+
+def ctx_line_head(body):
+    """行頭に置く（前に本文が無い＝前方参照が空振りしうる位置）。"""
+    return [body + "つづき。"]
+
+
+def ctx_line_tail(body):
+    """行末に置く（後ろに何も続かない）。"""
+    return ["まえおき。" + body]
+
+
+def ctx_nested_twice(body):
+    """同じブロックを二重に入れ子にした中。"""
+    return [
+        "［＃ここから２字下げ］",
+        "［＃ここから４字下げ］",
+        body,
+        "［＃ここで字下げ終わり］",
+        "［＃ここで字下げ終わり］",
+    ]
+
+
+def ctx_trailer(body):
+    """後付け（底本：以降）。本文とは別セクションだが記法は効く。"""
+    return ["本文。", "", "底本：「テスト」", body]
+
+
+CONTEXTS = [
+    ("本文", ctx_plain),
+    ("行頭", ctx_line_head),
+    ("行末", ctx_line_tail),
+    ("字下げ", ctx_jisage),
+    ("ぶら下げ", ctx_burasage),
+    ("見出しブロック", ctx_midashi_block),
+    ("罫囲みブロック", ctx_keigakomi_block),
+    ("字詰めブロック", ctx_jizume_block),
+    ("注記付き範囲", ctx_annotation_range),
+    ("ルビ親文字", ctx_inside_ruby_base),
+    ("二重入れ子", ctx_nested_twice),
+    ("後付け", ctx_trailer),
+]
+
+# 参照実装と**意図的に**違えている組み合わせ。ここに載せる条件は
+# 「なぜ違えるかがコード側に書いてある」こと（根拠の無い除外はしない）。
+KNOWN_DIVERGENCES = {
+    "注記ルビ": (
+        "参照実装は注記形の句点コード外字で基底を落として外字だけ出す。"
+        "node/reference.rs の RefSpec::EmbeddedGaiji 参照（こちらは正しくルビにする）"
+    ),
+}
+
+
+# 変換オプション（オラクルは既定でしか回らないので、ここで押さえる）
+OPTIONS = [
+    ("既定", []),
+    ("jisx0213", ["--use-jisx0213"]),
+    ("unicode", ["--use-unicode"]),
+]
+
+# ---------------------------------------------------------------------------
+# 実行
+# ---------------------------------------------------------------------------
+
+
+def build_source(ctx_fn, notation):
+    lines = HEADER + ctx_fn(notation)
+    if not any(l.startswith("底本：") for l in lines):
+        lines += FOOTER
+    return ("\r\n".join(lines) + "\r\n").encode("cp932", errors="strict")
+
+
+def run_case(case):
+    ctx_name, ctx_fn, notation_name, notation, opt_name, opt_args = case
+    try:
+        src = build_source(ctx_fn, notation)
+    except UnicodeEncodeError as e:
+        return (ctx_name, notation_name, opt_name, "skip", f"cp932 にできない: {e}", None)
+
+    work = Path(tempfile.mkdtemp(prefix="matrix_"))
+    try:
+        txt = work / "in.txt"
+        txt.write_bytes(src)
+
+        ref_out = work / "ref.html"
+        r = subprocess.run(
+            ["ruby", "-Ilib", "bin/aozora2html", str(txt), str(ref_out)],
+            cwd=RUBY_IMPL,
+            capture_output=True,
+        )
+        if r.returncode != 0 or not ref_out.exists():
+            # 参照が停止した入力には正解が無い（判定対象外）。
+            msg = r.stdout.decode("cp932", "replace").strip().replace("\n", " ")
+            return (ctx_name, notation_name, opt_name, "skip", msg[:120], None)
+        ref = ref_out.read_bytes()
+
+        g = subprocess.run(
+            [str(AOZORA2), "html", *opt_args, str(txt)], capture_output=True
+        )
+        if g.returncode != 0:
+            return (
+                ctx_name,
+                notation_name,
+                opt_name,
+                "error",
+                g.stderr.decode("utf-8", "replace").strip()[:120],
+                None,
+            )
+        gen = g.stdout
+
+        if gen == ref:
+            return (ctx_name, notation_name, opt_name, "match", "", None)
+        if notation_name in KNOWN_DIVERGENCES:
+            return (
+                ctx_name,
+                notation_name,
+                opt_name,
+                "known",
+                KNOWN_DIVERGENCES[notation_name],
+                None,
+            )
+        return (
+            ctx_name,
+            notation_name,
+            opt_name,
+            "diff",
+            first_diff(ref, gen),
+            (src, ref, gen),
+        )
+    finally:
+        shutil.rmtree(work, ignore_errors=True)
+
+
+def first_diff(ref, gen):
+    """最初に食い違う行を人が読める形で返す。"""
+    a = ref.decode("cp932", "replace").replace("\r\n", "\n").split("\n")
+    b = gen.decode("cp932", "replace").replace("\r\n", "\n").split("\n")
+    for i in range(max(len(a), len(b))):
+        x = a[i] if i < len(a) else "(無し)"
+        y = b[i] if i < len(b) else "(無し)"
+        if x != y:
+            return f"行{i + 1}\n      参照: {x[:150]}\n      実装: {y[:150]}"
+    return "(行単位では同一。改行コードの差)"
+
+
+def main():
+    ap = argparse.ArgumentParser()
+    ap.add_argument("--filter", help="記法名・文脈名にこの文字列を含むセルだけ")
+    ap.add_argument("--jobs", type=int, default=os.cpu_count())
+    ap.add_argument("--keep", action="store_true", help="食い違ったセルの入出力を残す")
+    ap.add_argument("--options", action="store_true", help="変換オプションも掛ける")
+    args = ap.parse_args()
+
+    if not AOZORA2.exists():
+        sys.exit(f"aozora2 が見つかりません: {AOZORA2}（cargo build --release）")
+
+    opts = OPTIONS if args.options else OPTIONS[:1]
+    cases = [
+        (cn, cf, nn, nt, on, oa)
+        for (cn, cf), (nn, nt), (on, oa) in itertools.product(
+            CONTEXTS, all_notations(), opts
+        )
+        if not args.filter or args.filter in nn or args.filter in cn
+    ]
+    print(f"{len(cases)} セルを検査します（並列 {args.jobs}）")
+
+    counts = {"match": 0, "diff": 0, "known": 0, "skip": 0, "error": 0}
+    diffs = []
+    with ProcessPoolExecutor(max_workers=args.jobs) as ex:
+        for res in ex.map(run_case, cases, chunksize=4):
+            counts[res[3]] += 1
+            if res[3] in ("diff", "error"):
+                diffs.append(res)
+
+    print()
+    for k, label in [
+        ("match", "一致"),
+        ("diff", "食い違い"),
+        ("known", "既知の意図的な差"),
+        ("error", "変換エラー"),
+        ("skip", "対象外（参照が停止）"),
+    ]:
+        print(f"  {label:<20} {counts[k]}")
+
+    if diffs:
+        print(f"\n=== 食い違い {len(diffs)} 件 ===")
+        keep = Path("matrix_out")
+        if args.keep:
+            keep.mkdir(exist_ok=True)
+        for i, (cn, nn, on, kind, detail, payload) in enumerate(diffs):
+            tag = f"[{cn}] {nn}" + (f" ({on})" if on != "既定" else "")
+            print(f"\n  {tag}\n      {detail}")
+            if args.keep and payload:
+                src, ref, gen = payload
+                stem = keep / f"{i:03d}"
+                stem.with_suffix(".txt").write_bytes(src)
+                stem.with_suffix(".ref.html").write_bytes(ref)
+                stem.with_suffix(".gen.html").write_bytes(gen)
+        if args.keep:
+            print(f"\n  入出力を {keep}/ に残しました")
+
+    return 1 if diffs else 0
+
+
+if __name__ == "__main__":
+    sys.exit(main())
