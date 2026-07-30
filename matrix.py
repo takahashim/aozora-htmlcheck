@@ -93,7 +93,61 @@ OTHER_NOTATIONS = [
 ]
 
 
-def all_notations():
+
+# ---------------------------------------------------------------------------
+# パラメータの境界値（記法そのものではなく、記法が取る数値・レベルの振れ）
+# ---------------------------------------------------------------------------
+
+# 幅・段階の書き方。参照は convert_japanese_number で全角・漢数字を均してから
+# 数を取るので、表記のゆれがそのまま挙動の差になる（extract_level に不具合があった）。
+NUMERALS = ["", "0", "１", "2", "５", "９", "10", "１２", "一", "五", "十", "十二", "二十", "二十三"]
+
+
+def numeric_notations():
+    """幅・段階を取る記法を、数の書き方ぶんだけ並べる。"""
+    out = []
+    for n in NUMERALS:
+        out.append((f"字下げ幅[{n}]", f"［＃{n}字下げ］あいう"))
+        out.append((f"地付き幅[{n}]", f"あいう［＃{n}字上げ］"))
+        out.append((f"段階大[{n}]", f"［＃{n}段階大きな文字］あいう［＃{n}段階大きな文字終わり］"))
+        # 複数行ブロック。行の途中に置くと「ルビがブロックをまたぐ」ような
+        # 病的な入力になるので、行を丸ごと使う文脈だけで試す（LINE_ONLY）。
+        out.append(
+            (f"字詰め幅[{n}]", f"［＃ここから{n}字詰め］\r\nあいう\r\n［＃ここで字詰め終わり］")
+        )
+    # 見出しはレベル × スタイルの積で振る。
+    for level in ["大", "中", "小"]:
+        for style in ["", "同行", "窓"]:
+            out.append(
+                (f"見出し[{style}{level}]", f"あいう［＃「あいう」は{style}{level}見出し］")
+            )
+    return out
+
+
+# 退化した入力（空の範囲、閉じ忘れ、入れ子の食い違い）。参照が停止するものは
+# skip になるので、受理される範囲だけが検査対象として残る。
+DEGENERATE_NOTATIONS = [
+    ("空の範囲:傍点", "［＃傍点］［＃傍点終わり］"),
+    ("空の範囲:見出し", "［＃中見出し］［＃中見出し終わり］"),
+    ("空の範囲:縦中横", "［＃縦中横］［＃縦中横終わり］"),
+    ("空のルビ", "あいう《》"),
+    ("空の親文字", "｜《るび》"),
+    ("空の注記", "［＃］"),
+    ("空の外字", "※［＃］"),
+    ("入れ子の食い違い", "［＃傍点］あ［＃太字］い［＃傍点終わり］う［＃太字終わり］"),
+    ("同種の入れ子", "［＃傍点］あ［＃傍点］い［＃傍点終わり］う［＃傍点終わり］"),
+    ("後方参照:対象なし", "［＃「存在しない」に傍点］"),
+    ("後方参照:自分より長い", "あ［＃「あいうえお」に傍点］"),
+    ("閉じだけ", "あいう［＃傍点終わり］"),
+    ("ルビの入れ子", "｜東京《とう《きょう》》"),
+    ("外字の入れ子", "※［＃「※［＃「一」］」］"),
+]
+
+def all_notations(extra=""):
+    if extra == "numeric":
+        return numeric_notations()
+    if extra == "degenerate":
+        return DEGENERATE_NOTATIONS
     return style_notations() + OTHER_NOTATIONS
 
 
@@ -209,6 +263,27 @@ def ctx_before_block_open(body):
 def ctx_trailer(body):
     """後付け（底本：以降）。本文とは別セクションだが記法は効く。"""
     return ["本文。", "", "底本：「テスト」", body]
+
+
+# 記法を「行の一部」として埋め込む文脈。複数行にわたる記法（`LINE_ONLY`）を
+# ここに置くと、ルビがブロック境界をまたぐような病的な入力になり、検出したい
+# 差ではなく生成器の作りが差として出てしまう。
+INLINE_CONTEXTS = {
+    "行頭",
+    "行末",
+    "注記付き範囲",
+    "ルビ親文字",
+    "ルビが前",
+    "ルビが後",
+    "外字に挟まれ",
+}
+
+# 複数行にわたる記法（名前の接頭辞で判定する）。
+LINE_ONLY_PREFIXES = ("字詰め幅",)
+
+
+def is_line_only(notation_name):
+    return notation_name.startswith(LINE_ONLY_PREFIXES)
 
 
 CONTEXTS = [
@@ -349,6 +424,12 @@ def main():
     ap.add_argument("--keep", action="store_true", help="食い違ったセルの入出力を残す")
     ap.add_argument("--options", action="store_true", help="変換オプションも掛ける")
     ap.add_argument(
+        "--set",
+        choices=["base", "numeric", "degenerate"],
+        default="base",
+        help="記法の集合（base=通常、numeric=幅や段階の書き方、degenerate=退化入力）",
+    )
+    ap.add_argument(
         "--pairs",
         action="store_true",
         help="記法どうしを同じ行に並べて総当たりする（文脈は本文とぶら下げ）",
@@ -367,6 +448,7 @@ def main():
         sys.exit(f"aozora2 が見つかりません: {AOZORA2}")
 
     opts = OPTIONS if args.options else OPTIONS[:1]
+    notations = all_notations("" if args.set == "base" else args.set)
     if args.pairs:
         # 記法 A の直後に記法 B を置く。前方参照の対象取り・バッファの積み方・
         # 行末判定は「同じ行に何が同居するか」で変わるので、対を総当たりする。
@@ -374,7 +456,7 @@ def main():
         cases = [
             (cn, cf, f"{an}＋{bn}", at + bt, on, oa)
             for (cn, cf), (an, at), (bn, bt), (on, oa) in itertools.product(
-                pair_ctx, all_notations(), all_notations(), opts
+                pair_ctx, notations, notations, opts
             )
             if not args.filter or args.filter in an or args.filter in bn
         ]
@@ -382,9 +464,10 @@ def main():
         cases = [
             (cn, cf, nn, nt, on, oa)
             for (cn, cf), (nn, nt), (on, oa) in itertools.product(
-                CONTEXTS, all_notations(), opts
+                CONTEXTS, notations, opts
             )
-            if not args.filter or args.filter in nn or args.filter in cn
+            if (not args.filter or args.filter in nn or args.filter in cn)
+            and not (is_line_only(nn) and cn in INLINE_CONTEXTS)
         ]
     print(f"{len(cases)} セルを検査します（並列 {args.jobs}）")
 
