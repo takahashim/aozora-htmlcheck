@@ -327,14 +327,126 @@ OPTIONS = [
     ("unicode", ["--use-unicode"]),
 ]
 
+
+# ---------------------------------------------------------------------------
+# 文書全体の形（ヘッダの行数・注記セクション・改行や末尾の作り）
+# ---------------------------------------------------------------------------
+
+# ヘッダは行数で解釈が変わり、参照は 2〜6 行だけを解釈して 1 行と 7 行以上は
+# 題名だけにする。空行を欠くと注記セクションの罫線までがヘッダになる。
+HEADER_SHAPES = [
+    ("見出し1行", ["作品名"]),
+    ("2行", ["作品名", "著者"]),
+    ("3行:原題", ["作品名", "Original Title", "著者"]),
+    ("3行:副題", ["作品名", "副題", "著者"]),
+    ("3行:訳者", ["作品名", "著者", "訳者訳"]),
+    ("4行", ["作品名", "副題", "著者", "訳者訳"]),
+    ("5行", ["作品名", "Original", "副題", "著者", "訳者訳"]),
+    ("6行", ["作品名", "Original", "副題", "Original Sub", "著者", "訳者訳"]),
+    ("7行", ["作品名", "a", "b", "c", "d", "e", "訳者訳"]),
+    ("12行", ["作品名"] + [f"行{i}" for i in range(10)] + ["訳者訳"]),
+    ("ルビ入り", ["作品名《さくひんめい》", "著者《ちょしゃ》"]),
+    ("｜入り", ["｜作品名《さくひんめい》", "著者"]),
+    ("編者", ["作品名", "だれか編"]),
+    ("編訳", ["作品名", "だれか編訳"]),
+    ("校訂", ["作品名", "だれか校訂"]),
+]
+
+RULE = "-------------------------------------------------------"
+CHUUKI = [RULE, "【テキスト中に現れる記号について】", "", "《》：ルビ", "（例）小径《こみち》", RULE]
+
+
+def header_documents():
+    """ヘッダの形 × 注記セクションの有無。本文は共通の 1 行。"""
+    docs = []
+    for name, head in HEADER_SHAPES:
+        for chuuki_name, chuuki in [("注記なし", []), ("注記あり", CHUUKI)]:
+            docs.append(
+                (
+                    f"ヘッダ[{name}/{chuuki_name}]",
+                    head + [""] + chuuki + ["本文の東京《とうきょう》。", "", "底本：「テスト」"],
+                )
+            )
+    return docs
+
+
+def boundary_documents():
+    """改行・末尾・空白まわりの作り。ファイルの終わり方は行分割の境界そのもの。"""
+    base = ["作品名", "著者", "", "本文。", "", "底本：「テスト」"]
+    return [
+        ("境界[末尾改行あり]", base),
+        ("境界[本文が空行で始まる]", ["作品名", "著者", "", "", "本文。", "", "底本：「テスト」"]),
+        ("境界[本文が空行だけ]", ["作品名", "著者", "", "", "", "底本：「テスト」"]),
+        ("境界[底本なし]", ["作品名", "著者", "", "本文。"]),
+        ("境界[ヘッダのみ]", ["作品名", "著者"]),
+        ("境界[空行のみ]", ["", ""]),
+        ("境界[本文終わり]", ["作品名", "著者", "", "本文。", "［＃本文終わり］", "あとがき。", "", "底本：「テスト」"]),
+        ("境界[全角空白の行]", ["作品名", "著者", "", "\u3000", "本文。", "", "底本：「テスト」"]),
+        ("境界[罫線が1本だけ]", ["作品名", "著者", "", RULE, "本文。", "", "底本：「テスト」"]),
+        ("境界[ヘッダ直後が底本]", ["作品名", "著者", "", "底本：「テスト」"]),
+    ]
+
+
+def block_nesting_documents():
+    """ブロック文脈どうしの入れ子を総当たりする。閉じの順・暗黙閉じに効く。"""
+    blocks = [
+        ("字下げ", "［＃ここから２字下げ］", "［＃ここで字下げ終わり］"),
+        ("ぶら下げ", "［＃ここから２字下げ、折り返して４字下げ］", "［＃ここで字下げ終わり］"),
+        ("罫囲み", "［＃ここから罫囲み］", "［＃ここで罫囲み終わり］"),
+        ("横組み", "［＃ここから横組み］", "［＃ここで横組み終わり］"),
+        ("キャプション", "［＃ここからキャプション］", "［＃ここでキャプション終わり］"),
+        ("大きな文字", "［＃ここから１段階大きな文字］", "［＃ここで大きな文字終わり］"),
+        ("太字", "［＃ここから太字］", "［＃ここで太字終わり］"),
+        ("斜体", "［＃ここから斜体］", "［＃ここで斜体終わり］"),
+        ("字詰め", "［＃ここから１０字詰め］", "［＃ここで字詰め終わり］"),
+        ("見出し", "［＃ここから中見出し］", "［＃ここで中見出し終わり］"),
+    ]
+    docs = []
+    for outer_name, o_open, o_close in blocks:
+        for inner_name, i_open, i_close in blocks:
+            docs.append(
+                (
+                    f"入れ子[{outer_name}>{inner_name}]",
+                    ["作品名", "著者", "", "前。", o_open, "外側。", i_open, "内側。",
+                     i_close, "外側2。", o_close, "後。", "", "底本：「テスト」"],
+                )
+            )
+            # 閉じ忘れ（暗黙閉じ）も見る。参照が停止するものは skip になる。
+            docs.append(
+                (
+                    f"暗黙閉じ[{outer_name}>{inner_name}]",
+                    ["作品名", "著者", "", "前。", o_open, "外側。", i_open, "内側。",
+                     o_close, "後。", "", "底本：「テスト」"],
+                )
+            )
+    return docs
+
+
+def ctx_document(lines):
+    """文書モード用。`lines`（行のリスト）をそのまま文書にする。
+
+    多重処理に渡すのでモジュール関数にしておく（ラムダは pickle できない）。
+    """
+    return list(lines)
+
+
+def all_documents(kind):
+    if kind == "header":
+        return header_documents()
+    if kind == "boundary":
+        return boundary_documents()
+    if kind == "nest":
+        return block_nesting_documents()
+    return header_documents() + boundary_documents() + block_nesting_documents()
+
 # ---------------------------------------------------------------------------
 # 実行
 # ---------------------------------------------------------------------------
 
 
-def build_source(ctx_fn, notation):
-    lines = HEADER + ctx_fn(notation)
-    if not any(l.startswith("底本：") for l in lines):
+def build_source(ctx_fn, notation, whole_document=False):
+    lines = ctx_fn(notation) if whole_document else HEADER + ctx_fn(notation)
+    if not whole_document and not any(l.startswith("底本：") for l in lines):
         lines += FOOTER
     return ("\r\n".join(lines) + "\r\n").encode("cp932", errors="strict")
 
@@ -342,7 +454,7 @@ def build_source(ctx_fn, notation):
 def run_case(case):
     ctx_name, ctx_fn, notation_name, notation, opt_name, opt_args = case
     try:
-        src = build_source(ctx_fn, notation)
+        src = build_source(ctx_fn, notation, whole_document=(ctx_name == "文書"))
     except UnicodeEncodeError as e:
         return (ctx_name, notation_name, opt_name, "skip", f"cp932 にできない: {e}", None)
 
@@ -430,6 +542,11 @@ def main():
         help="記法の集合（base=通常、numeric=幅や段階の書き方、degenerate=退化入力）",
     )
     ap.add_argument(
+        "--docs",
+        choices=["all", "header", "boundary", "nest"],
+        help="記法ではなく**文書全体の形**を振る（ヘッダの行数・改行境界・ブロック入れ子）",
+    )
+    ap.add_argument(
         "--pairs",
         action="store_true",
         help="記法どうしを同じ行に並べて総当たりする（文脈は本文とぶら下げ）",
@@ -449,7 +566,14 @@ def main():
 
     opts = OPTIONS if args.options else OPTIONS[:1]
     notations = all_notations("" if args.set == "base" else args.set)
-    if args.pairs:
+    if args.docs:
+        # 文書全体を作るので文脈は使わない（ctx は素通しのラムダ）。
+        cases = [
+            ("文書", ctx_document, name, lines, on, oa)
+            for (name, lines), (on, oa) in itertools.product(all_documents(args.docs), opts)
+            if not args.filter or args.filter in name
+        ]
+    elif args.pairs:
         # 記法 A の直後に記法 B を置く。前方参照の対象取り・バッファの積み方・
         # 行末判定は「同じ行に何が同居するか」で変わるので、対を総当たりする。
         pair_ctx = [c for c in CONTEXTS if c[0] in ("本文", "ぶら下げ")]
