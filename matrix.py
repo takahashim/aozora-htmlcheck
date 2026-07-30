@@ -158,6 +158,54 @@ def ctx_nested_twice(body):
     ]
 
 
+def ctx_deep_nest(body):
+    """異種のブロックを 3 段重ねた中（同種の二重より噛み合わせが厳しい）。"""
+    return [
+        "［＃ここから２字下げ、折り返して４字下げ］",
+        "［＃ここから罫囲み］",
+        "［＃ここから１段階大きな文字］",
+        body,
+        "［＃ここで大きな文字終わり］",
+        "［＃ここで罫囲み終わり］",
+        "［＃ここで字下げ終わり］",
+    ]
+
+
+def ctx_with_ruby_before(body):
+    """同じ行に別の記法（ルビ）が先にある。前方参照の対象取りに効く。"""
+    return ["東京《とうきょう》" + body]
+
+
+def ctx_with_ruby_after(body):
+    """同じ行に別の記法（ルビ）が後にある。"""
+    return [body + "東京《とうきょう》"]
+
+
+def ctx_between_gaiji(body):
+    """外字に挟まれた位置（バッファに Tag が前後にある）。"""
+    return ["※［＃「口＋世」、第3水準1-15-6］" + body + "※［＃「口＋世」、第3水準1-15-6］"]
+
+
+def ctx_body_first_line(body):
+    """本文の 1 行目（参照はここで <br /> を 1 つ補う分岐に入る）。"""
+    return [body, "後の行。"]
+
+
+def ctx_between_blank_lines(body):
+    """空行に挟まれた行。"""
+    return ["前の行。", "", body, "", "後の行。"]
+
+
+def ctx_after_block_close(body):
+    """ブロックを閉じた直後の行（暗黙閉じ・閉じタグの直後）。"""
+    return ["［＃ここから２字下げ］", "中身。", "［＃ここで字下げ終わり］", body]
+
+
+def ctx_before_block_open(body):
+    """ブロックを開く直前の行。"""
+    return [body, "［＃ここから２字下げ］", "中身。", "［＃ここで字下げ終わり］"]
+
+
 def ctx_trailer(body):
     """後付け（底本：以降）。本文とは別セクションだが記法は効く。"""
     return ["本文。", "", "底本：「テスト」", body]
@@ -175,6 +223,14 @@ CONTEXTS = [
     ("注記付き範囲", ctx_annotation_range),
     ("ルビ親文字", ctx_inside_ruby_base),
     ("二重入れ子", ctx_nested_twice),
+    ("三段入れ子", ctx_deep_nest),
+    ("ルビが前", ctx_with_ruby_before),
+    ("ルビが後", ctx_with_ruby_after),
+    ("外字に挟まれ", ctx_between_gaiji),
+    ("本文1行目", ctx_body_first_line),
+    ("空行に挟まれ", ctx_between_blank_lines),
+    ("ブロック閉じ直後", ctx_after_block_close),
+    ("ブロック開き直前", ctx_before_block_open),
     ("後付け", ctx_trailer),
 ]
 
@@ -250,13 +306,16 @@ def run_case(case):
 
         if gen == ref:
             return (ctx_name, notation_name, opt_name, "match", "", None)
-        if notation_name in KNOWN_DIVERGENCES:
+        known = next(
+            (k for k in KNOWN_DIVERGENCES if k in notation_name.split("＋")), None
+        )
+        if known:
             return (
                 ctx_name,
                 notation_name,
                 opt_name,
                 "known",
-                KNOWN_DIVERGENCES[notation_name],
+                KNOWN_DIVERGENCES[known],
                 None,
             )
         return (
@@ -289,6 +348,11 @@ def main():
     ap.add_argument("--jobs", type=int, default=os.cpu_count())
     ap.add_argument("--keep", action="store_true", help="食い違ったセルの入出力を残す")
     ap.add_argument("--options", action="store_true", help="変換オプションも掛ける")
+    ap.add_argument(
+        "--pairs",
+        action="store_true",
+        help="記法どうしを同じ行に並べて総当たりする（文脈は本文とぶら下げ）",
+    )
     args = ap.parse_args()
 
     # リリースバイナリが古いと「直したのに落ちる」で時間を溶かすので、毎回建て直す。
@@ -303,13 +367,25 @@ def main():
         sys.exit(f"aozora2 が見つかりません: {AOZORA2}")
 
     opts = OPTIONS if args.options else OPTIONS[:1]
-    cases = [
-        (cn, cf, nn, nt, on, oa)
-        for (cn, cf), (nn, nt), (on, oa) in itertools.product(
-            CONTEXTS, all_notations(), opts
-        )
-        if not args.filter or args.filter in nn or args.filter in cn
-    ]
+    if args.pairs:
+        # 記法 A の直後に記法 B を置く。前方参照の対象取り・バッファの積み方・
+        # 行末判定は「同じ行に何が同居するか」で変わるので、対を総当たりする。
+        pair_ctx = [c for c in CONTEXTS if c[0] in ("本文", "ぶら下げ")]
+        cases = [
+            (cn, cf, f"{an}＋{bn}", at + bt, on, oa)
+            for (cn, cf), (an, at), (bn, bt), (on, oa) in itertools.product(
+                pair_ctx, all_notations(), all_notations(), opts
+            )
+            if not args.filter or args.filter in an or args.filter in bn
+        ]
+    else:
+        cases = [
+            (cn, cf, nn, nt, on, oa)
+            for (cn, cf), (nn, nt), (on, oa) in itertools.product(
+                CONTEXTS, all_notations(), opts
+            )
+            if not args.filter or args.filter in nn or args.filter in cn
+        ]
     print(f"{len(cases)} セルを検査します（並列 {args.jobs}）")
 
     counts = {"match": 0, "diff": 0, "known": 0, "skip": 0, "error": 0}
