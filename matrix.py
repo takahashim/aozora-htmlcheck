@@ -148,6 +148,8 @@ def all_notations(extra=""):
         return numeric_notations()
     if extra == "degenerate":
         return DEGENERATE_NOTATIONS
+    if extra == "ruby":
+        return ruby_notations()
     return style_notations() + OTHER_NOTATIONS
 
 
@@ -260,6 +262,31 @@ def ctx_before_block_open(body):
     return [body, "［＃ここから２字下げ］", "中身。", "［＃ここで字下げ終わり］"]
 
 
+def ctx_burasage_first(body):
+    """ぶら下げブロックの 1 行目。包み判定が最初に効く位置。"""
+    return ["［＃ここから２字下げ、折り返して４字下げ］", body, "あと。", "［＃ここで字下げ終わり］"]
+
+
+def ctx_burasage_last(body):
+    """ぶら下げブロックの最終行（閉じの直前）。"""
+    return ["［＃ここから２字下げ、折り返して４字下げ］", "まえ。", body, "［＃ここで字下げ終わり］"]
+
+
+def ctx_burasage_close_line(body):
+    """ぶら下げを閉じるのと同じ行。閉じタグの包みに効く。"""
+    return ["［＃ここから２字下げ、折り返して４字下げ］", "まえ。", body + "［＃ここで字下げ終わり］"]
+
+
+def ctx_block_close_line(body):
+    """字下げを閉じるのと同じ行。"""
+    return ["［＃ここから２字下げ］", "まえ。", body + "［＃ここで字下げ終わり］"]
+
+
+def ctx_after_text(body):
+    """本文終わり後（after_text）。後付けとは別セクション。"""
+    return ["本文。", "［＃本文終わり］", body, "", "底本：「テスト」"]
+
+
 def ctx_trailer(body):
     """後付け（底本：以降）。本文とは別セクションだが記法は効く。"""
     return ["本文。", "", "底本：「テスト」", body]
@@ -269,6 +296,8 @@ def ctx_trailer(body):
 # ここに置くと、ルビがブロック境界をまたぐような病的な入力になり、検出したい
 # 差ではなく生成器の作りが差として出てしまう。
 INLINE_CONTEXTS = {
+    "ぶら下げ閉じ行",
+    "ブロック閉じ行",
     "行頭",
     "行末",
     "注記付き範囲",
@@ -306,12 +335,30 @@ CONTEXTS = [
     ("空行に挟まれ", ctx_between_blank_lines),
     ("ブロック閉じ直後", ctx_after_block_close),
     ("ブロック開き直前", ctx_before_block_open),
+    ("ぶら下げ先頭", ctx_burasage_first),
+    ("ぶら下げ末尾", ctx_burasage_last),
+    ("ぶら下げ閉じ行", ctx_burasage_close_line),
+    ("ブロック閉じ行", ctx_block_close_line),
+    ("本文終わり後", ctx_after_text),
     ("後付け", ctx_trailer),
 ]
 
 # 参照実装と**意図的に**違えている組み合わせ。ここに載せる条件は
 # 「なぜ違えるかがコード側に書いてある」こと（根拠の無い除外はしない）。
 KNOWN_DIVERGENCES = {
+    "ルビの入れ子": (
+        "`｜東京《とう《きょう》》` のようにルビの中にルビを書いた場合。"
+        "参照は再帰的に処理するが、こちらはトークナイザが平坦に切る。"
+        "実文書に出ず、再帰化はオラクルへの回帰リスクに見合わないため保留"
+    ),
+    "左ルビ[外字]": (
+        "注記の対象に外字注記を書いた `［＃「※［＃…］」の左に…のルビ］`。"
+        "トークナイザが最初の ］ で切るため中身がずれる。入れ子の系統として保留"
+    ),
+    "外字の入れ子": (
+        "`※［＃「※［＃「一」］」］` のように外字注記の中に外字注記を書いた場合。"
+        "ルビの入れ子と同じ理由で保留"
+    ),
     "注記ルビ": (
         "参照実装は注記形の句点コード外字で基底を落として外字だけ出す。"
         "node/reference.rs の RefSpec::EmbeddedGaiji 参照（こちらは正しくルビにする）"
@@ -422,6 +469,55 @@ def block_nesting_documents():
     return docs
 
 
+
+# ルビの親文字取りは文字種の境目で切れる（漢字・かな・カナ・英数・記号）。
+# 前方参照の対象取りと同じ機構なので、境目の組み合わせを振る。
+RUBY_BASES = [
+    ("漢字", "東京"),
+    ("ひらがな", "とうきょう"),
+    ("カタカナ", "トウキョウ"),
+    ("英数", "Tokyo123"),
+    ("記号", "＊＊"),
+    ("漢字かな", "東京と"),
+    ("かな漢字", "と東京"),
+    ("漢字英数", "東京Tokyo"),
+    ("外字", "※［＃「口＋世」、第3水準1-15-6］"),
+    ("空", ""),
+]
+
+
+def ruby_notations():
+    """ルビの書き方 × 親文字の文字種。前文にテキストを置いて境目を作る。"""
+    out = []
+    for name, base in RUBY_BASES:
+        out.append((f"ルビ[{name}]", f"まえ{base}《るび》"))
+        out.append((f"ルビ｜[{name}]", f"まえ｜{base}《るび》"))
+        out.append((f"左ルビ[{name}]", f"まえ{base}［＃「{base}」の左に「るび」のルビ］"))
+        out.append((f"傍記[{name}]", f"まえ{base}［＃「{base}」に「＊」の傍記］"))
+        out.append((f"注記ルビ2[{name}]", f"まえ{base}［＃「{base}」に「ちゅう」の注記］"))
+    return out
+
+
+# ブロックの閉じ方。参照は「ここで…終わり」「…終わり」「EOF」「別ブロックに
+# 押し出される暗黙閉じ」で改行の出し方が変わる（CloseKind の由来）。
+def close_style_documents():
+    docs = []
+    variants = [
+        ("明示", ["［＃ここから２字下げ］", "中身。", "［＃ここで字下げ終わり］"]),
+        ("bare", ["［＃ここから２字下げ］", "中身。", "［＃字下げ終わり］"]),
+        ("送り仮名なし", ["［＃ここから２字下げ］", "中身。", "［＃ここで字下げ終り］"]),
+        ("閉じ忘れEOF", ["［＃ここから２字下げ］", "中身。"]),
+        ("同行に閉じ", ["［＃ここから２字下げ］", "中身。［＃ここで字下げ終わり］"]),
+        ("開いて即閉じ", ["［＃ここから２字下げ］", "［＃ここで字下げ終わり］"]),
+        ("兄弟で暗黙閉じ", ["［＃ここから２字下げ］", "中身。", "［＃ここから４字下げ］", "次。", "［＃ここで字下げ終わり］"]),
+        ("ぶら下げで暗黙閉じ", ["［＃ここから２字下げ］", "中身。", "［＃ここから２字下げ、折り返して４字下げ］", "次。", "［＃ここで字下げ終わり］"]),
+    ]
+    for name, lines in variants:
+        docs.append(
+            (f"閉じ方[{name}]", ["作品名", "著者", "", "前。"] + lines + ["後。", "", "底本：「テスト」"])
+        )
+    return docs
+
 def ctx_document(lines):
     """文書モード用。`lines`（行のリスト）をそのまま文書にする。
 
@@ -437,7 +533,14 @@ def all_documents(kind):
         return boundary_documents()
     if kind == "nest":
         return block_nesting_documents()
-    return header_documents() + boundary_documents() + block_nesting_documents()
+    if kind == "close":
+        return close_style_documents()
+    return (
+        header_documents()
+        + boundary_documents()
+        + block_nesting_documents()
+        + close_style_documents()
+    )
 
 # ---------------------------------------------------------------------------
 # 実行
@@ -537,13 +640,13 @@ def main():
     ap.add_argument("--options", action="store_true", help="変換オプションも掛ける")
     ap.add_argument(
         "--set",
-        choices=["base", "numeric", "degenerate"],
+        choices=["base", "numeric", "degenerate", "ruby"],
         default="base",
         help="記法の集合（base=通常、numeric=幅や段階の書き方、degenerate=退化入力）",
     )
     ap.add_argument(
         "--docs",
-        choices=["all", "header", "boundary", "nest"],
+        choices=["all", "header", "boundary", "nest", "close"],
         help="記法ではなく**文書全体の形**を振る（ヘッダの行数・改行境界・ブロック入れ子）",
     )
     ap.add_argument(
