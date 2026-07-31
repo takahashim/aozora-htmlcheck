@@ -7,6 +7,18 @@ ZIP を aozora2 で変換した結果と公開 HTML を比較する。
 比較はバイト単位ではなく、**HTML Living Standard のパースアルゴリズムで
 両方を DOM に落としてから木として突き合わせる**。
 
+補助スクリプトは Ruby で書いてある（参照実装 aozora2html と同じ処理系に揃えるため）。
+標準添付ライブラリだけを使うので追加の gem は要らない。
+
+| スクリプト | 役割 |
+|---|---|
+| `matrix.rb` | 記法 × 文脈の組み合わせを総当たりして参照実装と突き合わせる |
+| `analyze.rb` | `results.jsonl` を参照 HTML の世代で切り分けて集計する |
+| `snapshot.rb` | 全件出力のハッシュを取る（byte 一致のリファクタ検証用） |
+| `build_oracle.sh` | 参照実装の出力をオラクルとして生成・キャッシュする |
+| `oracle_check.sh` | 公開 HTML がオラクルとして信頼できるかを確かめる |
+| `diagnose.sh` | 1 作品について最初に食い違う箇所とソース行を並べる |
+
 ## 前提とする配置
 
 スクリプトの既定パスは**自分の置かれた場所**から解決する（cwd に依存しない）。
@@ -34,7 +46,7 @@ cargo build --release
 ./target/release/aozora-htmlcheck --cards ../aozorabunko/cards --out results.jsonl
 
 # 参照 HTML の世代で切り分けて集計する
-python3 analyze.py results.jsonl
+./analyze.rb results.jsonl
 
 # 1 作品だけ差分を読む
 ./target/release/aozora-htmlcheck --explain ../aozorabunko/cards/000011/files/59087_txt_77126.zip

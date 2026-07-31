@@ -16,33 +16,45 @@ WORK=$(echo "$(basename "$ZIP")" | sed 's/_\(ruby\|txt\|etc\).*//')
 zcat "$ORACLE/$CARD/$WORK.html.gz" > /tmp/diag_o.html 2>/dev/null || { echo "オラクルなし"; exit 1; }
 "$AOZORA2" html --zip "$ZIP" > /tmp/diag_g.html
 
-python3 - "$ZIP" "$CTX" <<'PY'
-import sys, subprocess, zipfile, io
+ruby - "$ZIP" "$CTX" <<'RB'
+# ZIP の読み出しは Ruby 標準添付に無いので unzip に任せる
+# （build_oracle.sh / oracle_check.sh も unzip を使う）。
+require 'open3'
 
-zip_path, ctx = sys.argv[1], int(sys.argv[2])
-o = open('/tmp/diag_o.html','rb').read().decode('cp932','replace')
-g = open('/tmp/diag_g.html','rb').read().decode('cp932','replace')
+SJIS = 'Windows-31J'
+zip_path, ctx = ARGV[0], ARGV[1].to_i
 
-if o == g:
-    print("出力は一致しています")
-    raise SystemExit
+def to_text(bytes)
+  bytes.dup.force_encoding(SJIS).encode('UTF-8', invalid: :replace, undef: :replace)
+end
+
+o = to_text(File.binread('/tmp/diag_o.html'))
+g = to_text(File.binread('/tmp/diag_g.html'))
+
+if o == g
+  puts '出力は一致しています'
+  exit
+end
 
 # 最初に食い違う位置
-i = next((k for k,(a,b) in enumerate(zip(o,g)) if a != b), min(len(o),len(g)))
-print("=== 最初の相違 ===")
-print("基準:", repr(o[max(0,i-ctx):i+ctx]))
-print("生成:", repr(g[max(0,i-ctx):i+ctx]))
+i = (0...[o.length, g.length].min).find { |k| o[k] != g[k] } || [o.length, g.length].min
+from = [0, i - ctx].max
+puts '=== 最初の相違 ==='
+puts "基準: #{o[from...(i + ctx)].inspect}"
+puts "生成: #{g[from...(i + ctx)].inspect}"
 
 # 相違位置の直前のテキストを手がかりにソース行を探す
-probe = ''.join(c for c in o[max(0,i-ctx):i] if c not in '<>"/=')[-12:].strip()
-with zipfile.ZipFile(zip_path) as z:
-    name = next(n for n in z.namelist() if n.lower().endswith('.txt'))
-    src = z.read(name).decode('cp932','replace')
-lines = src.split('\r\n')
-hits = [(n+1,l) for n,l in enumerate(lines) if probe and probe in l]
-print(f"\n=== ソース（手がかり: {probe!r}） ===")
-for n,l in hits[:2]:
-    print(f"{n}: {l[:220]}")
-if not hits:
-    print("（手がかりでは見つかりませんでした）")
-PY
+head = o[from...i].delete('<>"/=')
+probe = (head.length > 12 ? head[-12..] : head).strip
+
+names, = Open3.capture2('unzip', '-Z1', zip_path)
+name = names.lines.map(&:chomp).find { |n| n.downcase.end_with?('.txt') }
+src, = Open3.capture2('unzip', '-p', zip_path, name, binmode: true)
+lines = to_text(src).split("\r\n", -1)
+
+hits = lines.each_with_index.filter_map { |l, n| [n + 1, l] if !probe.empty? && l.include?(probe) }
+puts
+puts "=== ソース（手がかり: #{probe.inspect}） ==="
+hits.first(2).each { |n, l| puts "#{n}: #{l[0, 220]}" }
+puts '（手がかりでは見つかりませんでした）' if hits.empty?
+RB
