@@ -7,6 +7,24 @@ ZIP を aozora2 で変換した結果と公開 HTML を比較する。
 比較はバイト単位ではなく、**HTML Living Standard のパースアルゴリズムで
 両方を DOM に落としてから木として突き合わせる**。
 
+## 前提とする配置
+
+スクリプトの既定パスは**自分の置かれた場所**から解決する（cwd に依存しない）。
+隣り合わせに置いてあることを前提にしていて、違う場所なら環境変数で上書きする。
+
+```
+aozora/
+  aozora-htmlcheck/   ← このリポジトリ
+  aozora2/            ← 本実装        （AOZORA2 = target/release/aozora2）
+  aozora2html/        ← 参照実装      （RUBY_IMPL）
+  aozorabunko/        ← 書庫          （CARDS = aozorabunko/cards）
+```
+
+```bash
+# 別の場所に置いている場合
+RUBY_IMPL=~/src/aozora2html CARDS=~/data/aozorabunko/cards ./build_oracle.sh
+```
+
 ## 使い方
 
 ```bash

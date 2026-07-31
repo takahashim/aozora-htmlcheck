@@ -26,11 +26,19 @@ import tempfile
 from concurrent.futures import ProcessPoolExecutor
 from pathlib import Path
 
-RUBY_IMPL = Path(os.environ.get("RUBY_IMPL", "../aozora2html")).resolve()
+# 既定のパスはこのファイルの場所から解決する（cwd に依存しない）。隣り合わせの
+# 配置を前提にし、違う場所なら環境変数 RUBY_IMPL / AOZORA2 で上書きする。
+#
+#   aozora/
+#     aozora-htmlcheck/   ← このリポジトリ
+#     aozora2html/        ← 参照実装（RUBY_IMPL）
+#     aozora2/            ← 本実装（AOZORA2 はその release バイナリ）
+HERE = Path(__file__).resolve().parent
+RUBY_IMPL = Path(os.environ.get("RUBY_IMPL", HERE / ".." / "aozora2html")).resolve()
 AOZORA2 = Path(
-    os.environ.get("AOZORA2", "../aozora2/target/release/aozora2")
+    os.environ.get("AOZORA2", HERE / ".." / "aozora2" / "target" / "release" / "aozora2")
 ).resolve()
-COMMAND_TABLE = Path("../aozora2/crates/aozora-core/data/command_table.tsv").resolve()
+COMMAND_TABLE = AOZORA2.parents[2] / "crates" / "aozora-core" / "data" / "command_table.tsv"
 
 # ---------------------------------------------------------------------------
 # 記法（本文に置く断片）
@@ -657,6 +665,8 @@ def main():
     args = ap.parse_args()
 
     # リリースバイナリが古いと「直したのに落ちる」で時間を溶かすので、毎回建て直す。
+    if not RUBY_IMPL.is_dir():
+        sys.exit(f"参照実装が見つかりません: {RUBY_IMPL}（RUBY_IMPL で指定できます）")
     build = subprocess.run(
         ["cargo", "build", "--release", "-p", "aozora2"],
         cwd=AOZORA2.parents[2],
@@ -665,7 +675,7 @@ def main():
     if build.returncode != 0:
         sys.exit(build.stderr.decode("utf-8", "replace"))
     if not AOZORA2.exists():
-        sys.exit(f"aozora2 が見つかりません: {AOZORA2}")
+        sys.exit(f"aozora2 が見つかりません: {AOZORA2}（AOZORA2 で指定できます）")
 
     opts = OPTIONS if args.options else OPTIONS[:1]
     notations = all_notations("" if args.set == "base" else args.set)
