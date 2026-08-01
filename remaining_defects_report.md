@@ -1,9 +1,15 @@
 # aozora2 残存不具合 症状レポート
 
-- byte-exact **17442 / 17509**、`different` **11件**
-- 本レポートの対象: main_text 不一致 11 件
+- byte-exact **17443 / 17509**、`different` **10件**
+- 本レポートの対象: main_text 不一致 10 件
 - 各項目: **元**(ソース行番号:本文) / **参照**(oracle) / **我々**(aozora2)
 - 参照/我々は最初の相違文字を中心に ±110 文字。
+
+## 1213　(差分 5 種)
+- **ファイル**: `../aozorabunko/cards/000034/files/1213_ruby_19584.zip` → `mondo_nisan.txt`
+- **元**: (構造境界差：ブロック終端/表/外字一覧など単一行に対応しない)
+- **参照**: `つ</rt><rp>）</rp></ruby><em class="white_circle">に</em><ruby><rb>従事</rb><rp>（</rp><rt>じうじ</rt><rp>）</rp></ruby>せれ<span class="notes">［＃「せれ」の左に「〔ら〕」の注記］</span>んとする乎<span class="notes">［＃「せれんとする乎」に白丸傍点］</span>（<ruby><rb>基督信`
+- **我々**: `つ</rt><rp>）</rp></ruby><em class="white_circle">に</em><ruby><rb>従事</rb><rp>（</rp><rt>じうじ</rt><rp>）</rp></ruby><em class="white_circle">せれ<span class="notes">［＃「せれ」の左に「〔ら〕」の注記］</span>んとする乎</em>（<ruby><rb>基督信徒</rb><rp>（</r`
 
 ## 5068　(差分 200 種)
 - **ファイル**: `../aozorabunko/cards/000052/files/5068_ruby_17943.zip` → `53ukifune.txt`
@@ -77,19 +83,6 @@
 - **我々**: `、しかし「マヌ」の法典は、各種の法典を集めて大成したもので決して一番舊い法典でないことだけは斷つて置く、「マヌ」の法典で妻と云ふものは左に掲ぐる樣式によつて、女が男と一所になつたときに出來るものである、<br />
 </div>
 <div class="burasage" style="margin-left: 3em; text-indent: -2em;">一、<ruby><rb>梵天</rb><rp>（</rp><rt>ブラー`
-
-## 49891　(差分 26 種)
-- **ファイル**: `../aozorabunko/cards/001395/files/49891_ruby_41858.zip` → `kojijunrei.txt`
-- **元(306)**: `　しかしあの数多い伎楽面は、林邑楽［＃「林邑楽」に傍点］だけでは解決がつかない。そこで前に引用した奏［＃二］林邑及呉楽［＃一］の呉楽［＃「呉楽」に傍点］を問題にしてみよう。呉楽《くれがく》は、すでに推古時代に、百済人｜味麻之《みまし》が輸入したと伝えられているが、天平の呉楽と同一であるか否かはわからない。しかしとにかくここに林邑楽とならべられている呉楽［＃「呉楽」に傍点］は西域楽［＃「西域楽」に傍点］だろうといわれている。『大唐西域記《だいとうせいいきき》』屈支《クチャ》（亀茲）国の条に「管絃伎楽［＃「管絃伎楽」に傍点］特善［＃二］諸国［＃一］」とある、この伎楽が我が国に渡来した呉楽だというの`
-- **参照**: `../gaiji/1-93/1-93-06.png" alt="※(「金＋拔のつくり」、第3水準1-93-6)" class="gaiji" />子」に傍点］</span><span class="notes">［＃「銅<img src="../../../gaiji/1-93/1-93-06.png" alt="※(「金＋拔のつくり」、第3水準1-93-6)" class="gaiji" />子」の左に「どびょうし」のルビ］</spa`
-- **我々**: `../gaiji/1-93/1-93-06.png" alt="※(「金＋拔のつくり」、第3水準1-93-6)" class="gaiji" />子」に傍点］</span><span class="notes">［＃「銅※<span class="notes">［＃「金＋拔のつくり」の左に「どびょうし」のルビ］</span>］</span>のあることもこの点から見て軽視はできない。<br />
-　呉楽がいかなるものであったかということ`
-
-## 49905　(差分 20 種)
-- **ファイル**: `../aozorabunko/cards/001395/files/49905_ruby_63224.zip` → `nihon_seishinshi_kenkyu.txt`
-- **元**: (構造境界差：ブロック終端/表/外字一覧など単一行に対応しない)
-- **参照**: ` src="../../../gaiji/2-85/2-85-15.png" alt="※(「漸／耳」、第4水準2-85-15)" class="gaiji" /></em><span class="notes">［＃「<img src="../../../gaiji/2-85/2-85-15.png" alt="※(「漸／耳」、第4水準2-85-15)" class="gaiji" />」の左に「にい」のルビ］</span>」（時節因`
-- **我々**: ` src="../../../gaiji/2-85/2-85-15.png" alt="※(「漸／耳」、第4水準2-85-15)" class="gaiji" /></em><span class="notes">［＃「※<span class="notes">［＃「漸／耳」の左に「にい」のルビ］</span>］</span>」（時節因縁<em class="sesame_dot">そのもの</em>）である。「超越因縁」（因縁一般）で`
 
 ## 58400　(差分 2 種)
 - **ファイル**: `../aozorabunko/cards/001930/files/58400_ruby_69156.zip` → `hokuetsu_seppu.txt`
