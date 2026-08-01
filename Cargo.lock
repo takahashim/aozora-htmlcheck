@@ -86,6 +86,7 @@ dependencies = [
  "flate2",
  "once_cell",
  "regex",
+ "serde",
  "serde_json",
  "zip",
 ]
@@ -114,6 +115,8 @@ dependencies = [
  "aozora-core",
  "clap",
  "encoding_rs",
+ "serde",
+ "serde_json",
 ]
 
 [[package]]
