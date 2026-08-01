@@ -36,7 +36,7 @@ impl Element {
     }
 
     pub fn has_class(&self, name: &str) -> bool {
-        self.class_list().iter().any(|c| *c == name)
+        self.class_list().contains(&name)
     }
 
     /// 差分表示用の短い識別子（`div.main_text`, `a#goAZLibCard` など）
@@ -167,12 +167,12 @@ fn convert(handle: &Handle, opts: &NormOpts) -> Option<NNode> {
                 map.insert(key, value);
             }
 
-            let children = if opts.ignore_script_content && matches!(tag.as_str(), "script" | "style")
-            {
-                vec![]
-            } else {
-                convert_children(handle, opts)
-            };
+            let children =
+                if opts.ignore_script_content && matches!(tag.as_str(), "script" | "style") {
+                    vec![]
+                } else {
+                    convert_children(handle, opts)
+                };
 
             Some(NNode::Element(Element {
                 name: tag,
@@ -282,7 +282,9 @@ fn preserves_whitespace(name: &str) -> bool {
 fn collapse(node: &mut NNode) {
     match node {
         NNode::Text(s) => {
-            if s.chars().any(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c')) {
+            if s.chars()
+                .any(|c| matches!(c, ' ' | '\t' | '\n' | '\r' | '\x0c'))
+            {
                 let mut out = String::with_capacity(s.len());
                 let mut in_ws = false;
                 for c in s.chars() {
@@ -310,6 +312,9 @@ fn collapse(node: &mut NNode) {
     }
 }
 
+/// 空白の削り取りは「木の形」ではなく「行ボックスの並び」の問題なので、木をたどり
+/// ながらではなく**平らな列**にしてから処理する。前後のテキストを同時に触る必要が
+/// あり、木の再帰では借用が重なって書けないため。
 enum Slot<'a> {
     Text(&'a mut String),
     Boundary,
@@ -328,10 +333,9 @@ fn trim_boundaries(root: &mut NNode) {
             Slot::Boundary => {
                 if let Some(j) = last_text
                     && let Slot::Text(s) = &mut slots[j]
+                    && s.ends_with(' ')
                 {
-                    if s.ends_with(' ') {
-                        s.pop();
-                    }
+                    s.pop();
                 }
                 at_boundary = true;
                 last_text = None;
@@ -355,10 +359,9 @@ fn trim_boundaries(root: &mut NNode) {
     }
     if let Some(j) = last_text
         && let Slot::Text(s) = &mut slots[j]
+        && s.ends_with(' ')
     {
-        if s.ends_with(' ') {
-            s.pop();
-        }
+        s.pop();
     }
 }
 
@@ -386,18 +389,20 @@ fn collect_slots<'a>(node: &'a mut NNode, out: &mut Vec<Slot<'a>>) {
 
 fn drop_empty_text(node: &mut NNode) {
     if let NNode::Element(e) = node {
-        e.children.retain(|c| !matches!(c, NNode::Text(s) if s.is_empty()));
+        e.children
+            .retain(|c| !matches!(c, NNode::Text(s) if s.is_empty()));
         for c in e.children.iter_mut() {
             drop_empty_text(c);
         }
     }
 }
 
-/// 木の中から最初に条件を満たす要素を深さ優先で探す
-pub fn find<'a>(node: &'a NNode, pred: &dyn Fn(&Element) -> bool) -> Option<&'a Element> {
+/// 木の中から最初に条件を満たす要素を深さ優先で探し、その**ノード**を借用で返す。
+/// 部分木を複製せずに比較へ渡せるようにするため、`&Element` ではなく `&NNode`。
+pub fn find<'a>(node: &'a NNode, pred: &dyn Fn(&Element) -> bool) -> Option<&'a NNode> {
     if let NNode::Element(e) = node {
         if e.name != "#document" && pred(e) {
-            return Some(e);
+            return Some(node);
         }
         for c in &e.children {
             if let Some(found) = find(c, pred) {
@@ -471,7 +476,10 @@ mod tests {
 
     #[test]
     fn whitespace_around_line_boundaries_is_collapsed() {
-        assert_eq!(norm("<div>底本\n<br />次</div>"), norm("<div>底本<br />次</div>"));
+        assert_eq!(
+            norm("<div>底本\n<br />次</div>"),
+            norm("<div>底本<br />次</div>")
+        );
     }
 
     #[test]

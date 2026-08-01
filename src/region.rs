@@ -61,18 +61,16 @@ pub const REGIONS: &[Region] = &[
     },
 ];
 
-/// 領域に対応する部分木を取り出す
-pub fn extract(root: &NNode, region: &Region) -> Option<NNode> {
+/// 領域に対応する部分木を借用で取り出す（比較に渡すだけなので複製しない）
+pub fn extract<'a>(root: &'a NNode, region: &Region) -> Option<&'a NNode> {
     match region.kind {
-        RegionKind::Document => Some(root.clone()),
-        RegionKind::Tag(t) => find_owned(root, &|e: &Element| e.name == t),
-        RegionKind::Class(c) => find_owned(root, &|e: &Element| e.has_class(c)),
-        RegionKind::Id(i) => find_owned(root, &|e: &Element| e.attrs.get("id").map(String::as_str) == Some(i)),
+        RegionKind::Document => Some(root),
+        RegionKind::Tag(t) => find(root, &|e: &Element| e.name == t),
+        RegionKind::Class(c) => find(root, &|e: &Element| e.has_class(c)),
+        RegionKind::Id(i) => find(root, &|e: &Element| {
+            e.attrs.get("id").map(String::as_str) == Some(i)
+        }),
     }
-}
-
-fn find_owned(root: &NNode, pred: &dyn Fn(&Element) -> bool) -> Option<NNode> {
-    find(root, pred).map(|e| NNode::Element(e.clone()))
 }
 
 #[cfg(test)]
@@ -80,19 +78,31 @@ mod tests {
     use super::*;
     use crate::dom::{NormOpts, parse_and_normalize};
 
+    /// 名前で領域を引く。`REGIONS[3]` のような添字だと並べ替えで別の領域を
+    /// 検査してしまうため。
+    fn by_name(name: &str) -> &'static Region {
+        REGIONS
+            .iter()
+            .find(|r| r.name == name)
+            .unwrap_or_else(|| panic!("そんな領域はありません: {name}"))
+    }
+
     #[test]
     fn extracts_main_text_only() {
         let tree = parse_and_normalize(
             "<html><head><title>t</title></head><body><div class=\"metadata\">m</div><div class=\"main_text\">本文</div></body></html>",
             &NormOpts::default(),
         );
-        let main = extract(&tree, &REGIONS[3]).expect("main_text が取れること");
-        assert_eq!(crate::dom::snippet(&main, 200), "<div class=\"main_text\">本文</div>");
+        let main = extract(&tree, by_name("main_text")).expect("main_text が取れること");
+        assert_eq!(
+            crate::dom::snippet(main, 200),
+            "<div class=\"main_text\">本文</div>"
+        );
     }
 
     #[test]
     fn missing_region_is_none() {
         let tree = parse_and_normalize("<html><body><p>x</p></body></html>", &NormOpts::default());
-        assert!(extract(&tree, &REGIONS[3]).is_none());
+        assert!(extract(&tree, by_name("main_text")).is_none());
     }
 }

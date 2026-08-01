@@ -216,7 +216,9 @@ fn align(a: &[NNode], b: &[NNode]) -> Vec<Op> {
         head += 1;
     }
     let mut tail = 0;
-    while tail < sa.len() - head && tail < sb.len() - head && sa[sa.len() - 1 - tail] == sb[sb.len() - 1 - tail]
+    while tail < sa.len() - head
+        && tail < sb.len() - head
+        && sa[sa.len() - 1 - tail] == sb[sb.len() - 1 - tail]
     {
         tail += 1;
     }
