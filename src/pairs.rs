@@ -33,19 +33,14 @@ impl Pair {
 
         let mut pairs = Vec::new();
         for dir in dirs {
-            let files = dir.join("files");
-            let Some((zips, htmls)) = list_by_id(&files) else {
+            let Some(cands) = Candidates::scan(&dir.join("files")) else {
                 continue;
             };
-            let card = dir.file_name().unwrap().to_string_lossy().to_string();
-            for (id, zs) in &zips {
-                let Some(hs) = htmls.get(id) else { continue };
-                // 最新（版番号が最大）の ZIP を選ぶ。
-                let zip = zs
-                    .iter()
-                    .max_by_key(|n| revision(n))
-                    .expect("候補は空でない");
-                if let Some(pair) = build(&card, id, &files, zip, zs.len(), hs) {
+            for id in cands.ids() {
+                // 全件列挙では最新（版番号が最大）の ZIP を採る。
+                if let Some(zip) = cands.newest_zip(id)
+                    && let Some(pair) = cands.pair_for(id, zip)
+                {
                     pairs.push(pair);
                 }
             }
@@ -56,62 +51,78 @@ impl Pair {
     /// ZIP のパスから対を作る（`--explain` 用）。**渡された ZIP をそのまま使う**ので、
     /// 同じ作品に新しい版があっても指定どおりに比較できる。
     pub fn for_zip(zip: &Path) -> Option<Pair> {
-        let files = zip.parent()?;
         let name = zip.file_name()?.to_string_lossy().to_string();
         let id = text_zip_id(&name)?;
-        let card = files
-            .parent()
-            .and_then(|d| d.file_name())
-            .map(|s| s.to_string_lossy().to_string())
-            .unwrap_or_default();
-        let (zips, htmls) = list_by_id(files)?;
-        let zip_count = zips.get(&id).map_or(1, Vec::len);
-        build(&card, &id, files, &name, zip_count, htmls.get(&id)?)
+        Candidates::scan(zip.parent()?)?.pair_for(&id, &name)
     }
 }
 
 /// 作品 ID => そのファイル名の一覧
 type ById = BTreeMap<String, Vec<String>>;
 
-/// ディレクトリを 1 度だけ走査し、作品 ID ごとの ZIP / HTML を集める。
-fn list_by_id(files: &Path) -> Option<(ById, ById)> {
-    let rd = fs::read_dir(files).ok()?;
-    let mut zips = ById::new();
-    let mut htmls = ById::new();
-    for entry in rd.filter_map(|e| e.ok()) {
-        let name = entry.file_name().to_string_lossy().to_string();
-        if let Some(id) = text_zip_id(&name) {
-            zips.entry(id).or_default().push(name);
-        } else if let Some(id) = published_html_id(&name) {
-            htmls.entry(id).or_default().push(name);
-        }
-    }
-    Some((zips, htmls))
+/// `files` ディレクトリ 1 つぶんの候補。**対応付けの規則はここだけが持つ**
+/// （全件列挙と `--explain` が同じ規則を通る）。
+struct Candidates {
+    card: String,
+    files: PathBuf,
+    zips: ById,
+    htmls: ById,
 }
 
-/// ZIP を決めたあと、対にする HTML を選んで [`Pair`] にする。
-///
-/// **ZIP と HTML は同時に生成されるので版番号が隣接する**。これが対応付けの唯一の
-/// 手掛かりなので、規則をここだけに置く。
-fn build(
-    card: &str,
-    id: &str,
-    files: &Path,
-    zip: &str,
-    zip_count: usize,
-    htmls: &[String],
-) -> Option<Pair> {
-    let zrev = revision(zip);
-    let html = htmls
-        .iter()
-        .min_by_key(|n| (revision(n) as i64 - zrev as i64).unsigned_abs())?;
-    Some(Pair {
-        card: card.to_string(),
-        work: id.to_string(),
-        zip: files.join(zip),
-        html: files.join(html),
-        ambiguous: zip_count > 1 || htmls.len() > 1,
-    })
+impl Candidates {
+    /// ディレクトリを 1 度だけ走査して、作品 ID ごとに ZIP と HTML を集める。
+    fn scan(files: &Path) -> Option<Candidates> {
+        let rd = fs::read_dir(files).ok()?;
+        let mut zips = ById::new();
+        let mut htmls = ById::new();
+        for entry in rd.filter_map(|e| e.ok()) {
+            let name = entry.file_name().to_string_lossy().to_string();
+            if let Some(id) = text_zip_id(&name) {
+                zips.entry(id).or_default().push(name);
+            } else if let Some(id) = published_html_id(&name) {
+                htmls.entry(id).or_default().push(name);
+            }
+        }
+        Some(Candidates {
+            // files ディレクトリの親が図書カード番号。
+            card: files
+                .parent()
+                .and_then(|d| d.file_name())
+                .map(|s| s.to_string_lossy().to_string())
+                .unwrap_or_default(),
+            files: files.to_path_buf(),
+            zips,
+            htmls,
+        })
+    }
+
+    fn ids(&self) -> impl Iterator<Item = &String> {
+        self.zips.keys()
+    }
+
+    /// その作品でいちばん新しい ZIP
+    fn newest_zip(&self, id: &str) -> Option<&String> {
+        self.zips.get(id)?.iter().max_by_key(|n| revision(n))
+    }
+
+    /// 指定の ZIP に対応する HTML を選んで [`Pair`] にする。
+    ///
+    /// **ZIP と HTML は同時に生成されるので版番号が隣接する**。これが対応付けの
+    /// 唯一の手掛かり。候補が複数あれば推定したことを `ambiguous` に残す。
+    fn pair_for(&self, id: &str, zip: &str) -> Option<Pair> {
+        let htmls = self.htmls.get(id)?;
+        let zrev = revision(zip);
+        let html = htmls
+            .iter()
+            .min_by_key(|n| (revision(n) as i64 - zrev as i64).unsigned_abs())?;
+        Some(Pair {
+            card: self.card.clone(),
+            work: id.to_string(),
+            zip: self.files.join(zip),
+            html: self.files.join(html),
+            ambiguous: self.zips.get(id).is_some_and(|z| z.len() > 1) || htmls.len() > 1,
+        })
+    }
 }
 
 pub fn text_zip_id(name: &str) -> Option<String> {
@@ -163,6 +174,24 @@ fn revision(name: &str) -> u64 {
 mod tests {
     use super::*;
 
+    fn candidates(zips: &[&str], htmls: &[&str]) -> Candidates {
+        let group = |names: &[&str]| {
+            let mut m = ById::new();
+            for n in names {
+                m.entry("902".to_string())
+                    .or_default()
+                    .push((*n).to_string());
+            }
+            m
+        };
+        Candidates {
+            card: "000001".into(),
+            files: PathBuf::from("/x"),
+            zips: group(zips),
+            htmls: group(htmls),
+        }
+    }
+
     #[test]
     fn recognizes_aozora_file_naming() {
         assert_eq!(
@@ -183,51 +212,36 @@ mod tests {
     }
 
     /// 対応付けは「ZIP の版番号にいちばん近い HTML」。全件列挙と --explain が
-    /// 同じ規則を使うことを、この 1 つのテストで縛る。
+    /// 同じ規則を通ることを、この 1 つのテストで縛る。
     #[test]
     fn pairs_the_html_whose_revision_is_nearest() {
-        let htmls = vec![
-            "902_10000.html".to_string(),
-            "902_70100.html".to_string(),
-            "902_50000.html".to_string(),
-        ];
-        let p = build(
-            "000001",
-            "902",
-            Path::new("/x"),
-            "902_ruby_70096.zip",
-            1,
-            &htmls,
-        )
-        .expect("対を作れること");
+        let c = candidates(
+            &["902_ruby_70096.zip"],
+            &["902_10000.html", "902_70100.html", "902_50000.html"],
+        );
+        let p = c
+            .pair_for("902", "902_ruby_70096.zip")
+            .expect("対を作れること");
         assert_eq!(p.html, Path::new("/x/902_70100.html"));
         assert!(p.ambiguous, "HTML が複数あるので推定したと記録する");
-
-        // 候補が 1 つずつなら推定ではない。
-        let one = build(
-            "000001",
-            "902",
-            Path::new("/x"),
-            "902_ruby_1.zip",
-            1,
-            &["902_1.html".to_string()],
-        )
-        .unwrap();
-        assert!(!one.ambiguous);
     }
 
     #[test]
-    fn marks_ambiguous_when_several_versions_exist() {
-        let htmls = vec!["902_1.html".to_string(), "902_2.html".to_string()];
-        let p = build(
-            "000001",
-            "902",
-            Path::new("/x"),
-            "902_ruby_2.zip",
-            2,
-            &htmls,
-        )
-        .unwrap();
-        assert!(p.ambiguous);
+    fn a_single_candidate_on_each_side_is_not_ambiguous() {
+        let c = candidates(&["902_ruby_1.zip"], &["902_1.html"]);
+        assert!(!c.pair_for("902", "902_ruby_1.zip").unwrap().ambiguous);
+    }
+
+    #[test]
+    fn several_zip_versions_also_count_as_ambiguous() {
+        let c = candidates(&["902_ruby_1.zip", "902_ruby_2.zip"], &["902_1.html"]);
+        assert!(c.pair_for("902", "902_ruby_2.zip").unwrap().ambiguous);
+    }
+
+    /// 全件列挙は最新の ZIP を採る（--explain は渡されたものを使うので採り直さない）
+    #[test]
+    fn collect_uses_the_newest_zip() {
+        let c = candidates(&["902_ruby_1.zip", "902_ruby_70096.zip"], &["902_1.html"]);
+        assert_eq!(c.newest_zip("902").unwrap(), "902_ruby_70096.zip");
     }
 }

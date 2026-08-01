@@ -23,7 +23,7 @@ mod report;
 
 use std::fs;
 use std::io::Write;
-use std::path::PathBuf;
+use std::path::{Path, PathBuf};
 
 use clap::Parser;
 use rayon::prelude::*;
@@ -130,8 +130,13 @@ fn main() {
         return;
     }
 
-    let outcomes = run(&args, &opts);
-    write_results(&args, &outcomes);
+    let pairs = select_pairs(&args);
+    announce(&args, pairs.len());
+    let outcomes = check_all(&pairs, &opts);
+    write_results(&args.out, &outcomes);
+    if let Some(path) = &args.baseline_out {
+        write_baseline(path, &outcomes);
+    }
     report::summarize(&outcomes);
     eprintln!("\n詳細: {}", args.out.display());
 
@@ -142,7 +147,8 @@ fn main() {
     }
 }
 
-fn run(args: &Args, opts: &CheckOpts) -> Vec<Outcome> {
+/// 検査するペアを選ぶ（絞り込みだけで、読み書きはしない）
+fn select_pairs(args: &Args) -> Vec<Pair> {
     let mut pairs = Pair::collect(&args.cards);
     if let Some(f) = &args.filter {
         pairs.retain(|p| p.zip.to_string_lossy().contains(f.as_str()));
@@ -150,32 +156,41 @@ fn run(args: &Args, opts: &CheckOpts) -> Vec<Outcome> {
     if args.limit > 0 {
         pairs.truncate(args.limit);
     }
-    eprintln!("{} 件のペアを比較します", pairs.len());
+    pairs
+}
+
+/// これから何をするかを先に伝える（正規化で見えなくなる差があるなら明示する）
+fn announce(args: &Args, count: usize) {
+    eprintln!("{count} 件のペアを比較します");
     if args.canonical {
         eprintln!("世代差を正規化して比較します。次の差は検出されません:");
         for m in canonical::MASKED {
             eprintln!("  - {m}");
         }
     }
+}
+
+fn check_all(pairs: &[Pair], opts: &CheckOpts) -> Vec<Outcome> {
     pairs.par_iter().map(|p| check::check(p, opts)).collect()
 }
 
-fn write_results(args: &Args, outcomes: &[Outcome]) {
-    let mut f = fs::File::create(&args.out).expect("failed to create the output file");
+fn write_results(path: &Path, outcomes: &[Outcome]) {
+    let mut f = fs::File::create(path).expect("failed to create the output file");
     for o in outcomes {
         writeln!(f, "{}", serde_json::to_string(o).unwrap()).unwrap();
     }
+}
 
-    if let Some(path) = &args.baseline_out {
-        let mut f = fs::File::create(path).expect("failed to create the baseline file");
-        for o in outcomes {
-            writeln!(
-                f,
-                "{}",
-                serde_json::json!({"card": o.card, "work": o.work, "status": o.status})
-            )
-            .unwrap();
-        }
-        eprintln!("基準: {}", path.display());
+/// 回帰テストの基準（作品と合否だけ）
+fn write_baseline(path: &Path, outcomes: &[Outcome]) {
+    let mut f = fs::File::create(path).expect("failed to create the baseline file");
+    for o in outcomes {
+        writeln!(
+            f,
+            "{}",
+            serde_json::json!({"card": o.card, "work": o.work, "status": o.status})
+        )
+        .unwrap();
     }
+    eprintln!("基準: {}", path.display());
 }

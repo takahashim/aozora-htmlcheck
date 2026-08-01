@@ -18,8 +18,7 @@ use crate::region::{self, REGIONS};
 
 /// 1 ペアの判定。**網羅一致で扱うこと**（`_` を置くと変種を足したときに表示や
 /// 集計が黙って誤った分類を選ぶ）。
-#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
-#[serde(rename_all = "snake_case")]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
 pub enum Status {
     /// Shift_JIS のバイト列が丸ごと一致した
     Exact,
@@ -38,6 +37,17 @@ impl Status {
         Status::Different,
         Status::Error,
     ];
+
+    /// JSON に出る綴り。**これが唯一の真実**で、直列化も読み戻しもここを通る
+    /// （serde の派生に任せると、表示用の綴りと二重管理になって黙ってずれる）。
+    pub fn name(self) -> &'static str {
+        match self {
+            Status::Exact => "exact",
+            Status::Equivalent => "equivalent",
+            Status::Different => "different",
+            Status::Error => "error",
+        }
+    }
 
     /// 集計表に出す見出し
     pub fn label(self) -> &'static str {
@@ -58,6 +68,27 @@ impl Status {
     }
 }
 
+impl serde::Serialize for Status {
+    fn serialize<S: serde::Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.name())
+    }
+}
+
+impl<'de> Deserialize<'de> for Status {
+    fn deserialize<D: serde::Deserializer<'de>>(d: D) -> Result<Self, D::Error> {
+        let name = String::deserialize(d)?;
+        Status::ALL
+            .into_iter()
+            .find(|s| s.name() == name)
+            .ok_or_else(|| serde::de::Error::custom(format!("不明な status: {name}")))
+    }
+}
+
+/// 1 ペアの検査結果。
+///
+/// **この JSON の形は Ruby 側との契約**（`defects.rb`・`analyze.rb`・`snapshot.rb` と
+/// 基準ファイルが `status`・`zip`・`work`・`regions`・`diffs`・`doctype_equal` を
+/// 名前で読む）。項目名を変えても Rust 側は何も壊れず、Ruby 側だけが静かに壊れる。
 #[derive(Debug, Serialize)]
 pub struct Outcome {
     pub card: String,
@@ -121,38 +152,56 @@ pub fn check(p: &Pair, opts: &CheckOpts) -> Outcome {
 
     let (mut rtree, rdoctype) = parse_document_tree(&loaded.reference, opts.norm);
     let (mut gtree, gdoctype) = parse_document_tree(&loaded.generated, opts.norm);
-    let doctype_equal = rdoctype == gdoctype;
     // 世代差は参照側・生成側の両方から同じ手順で取り除く
     if opts.canonical {
         canonical::canonicalize(&mut rtree);
         canonical::canonicalize(&mut gtree);
     }
 
-    // 領域ごとの集計は、バイト一致でも必ず算出する（打ち切ると存在しない領域まで
-    // 「一致」と数えてしまい、領域別の母数が狂う）。
-    let regions = compare_regions(&rtree, &gtree);
-    let diffs = diff::compare(&rtree, &gtree);
-
     let (encoded, _, _) = SHIFT_JIS.encode(&loaded.generated);
     let byte_equal = !opts.canonical && encoded.as_ref() == loaded.reference_bytes.as_slice();
-    let status = match (byte_equal, diffs.is_empty() && doctype_equal) {
-        (true, _) => Status::Exact,
-        (false, true) => Status::Equivalent,
-        (false, false) => Status::Different,
-    };
+    let judged = judge(&rtree, &gtree, rdoctype == gdoctype, byte_equal);
 
     Outcome {
         card: p.card.clone(),
         work: p.work.clone(),
         zip: p.zip.clone(),
         html,
-        status,
+        status: judged.status,
         reference_had_decode_error: loaded.had_decode_error,
         ambiguous_pairing: p.ambiguous,
+        doctype_equal: judged.doctype_equal,
+        regions: judged.regions,
+        diffs: judged.diffs,
+        error: None,
+    }
+}
+
+/// 木どうしを比べて出た判定
+pub struct Judgement {
+    pub status: Status,
+    pub doctype_equal: bool,
+    pub regions: BTreeMap<String, RegionResult>,
+    pub diffs: Vec<Diff>,
+}
+
+/// 判定の規則。**I/O を持たない**ので、木とバイト一致の可否さえ渡せば書庫なしで
+/// 確かめられる（`check` は読み込みと組み立てだけを受け持つ）。
+pub fn judge(rtree: &NNode, gtree: &NNode, doctype_equal: bool, byte_equal: bool) -> Judgement {
+    // 領域ごとの集計は、バイト一致でも必ず算出する（打ち切ると存在しない領域まで
+    // 「一致」と数えてしまい、領域別の母数が狂う）。
+    let regions = compare_regions(rtree, gtree);
+    let diffs = diff::compare(rtree, gtree);
+    let status = match (byte_equal, diffs.is_empty() && doctype_equal) {
+        (true, _) => Status::Exact,
+        (false, true) => Status::Equivalent,
+        (false, false) => Status::Different,
+    };
+    Judgement {
+        status,
         doctype_equal,
         regions,
         diffs,
-        error: None,
     }
 }
 
@@ -242,4 +291,54 @@ fn read_reference_bytes(p: &Pair, oracle_dir: Option<&Path>) -> Option<Vec<u8>> 
 
 pub fn oracle_path(dir: &Path, p: &Pair) -> PathBuf {
     dir.join(&p.card).join(format!("{}.html.gz", p.work))
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::dom::parse_and_normalize;
+
+    fn tree(html: &str) -> NNode {
+        parse_and_normalize(html, &NormOpts::default())
+    }
+
+    /// 判定の規則: バイトが一致していれば構造を見るまでもなく Exact、
+    /// バイトが違っても構造が同じなら Equivalent、どちらも違えば Different。
+    #[test]
+    fn status_follows_byte_and_structure() {
+        let same = tree("<div class=\"main_text\">本文</div>");
+        let other = tree("<div class=\"main_text\">別</div>");
+
+        assert_eq!(judge(&same, &same, true, true).status, Status::Exact);
+        assert_eq!(judge(&same, &same, true, false).status, Status::Equivalent);
+        assert_eq!(judge(&same, &other, true, false).status, Status::Different);
+        // DOCTYPE が違えば構造が同じでも等価とは言わない
+        assert_eq!(judge(&same, &same, false, false).status, Status::Different);
+    }
+
+    /// 領域は「両方にある / 片方だけ / どちらにも無い」を区別する。
+    /// 無い領域を「一致」と数えると領域別の母数が狂う。
+    #[test]
+    fn region_presence_is_recorded() {
+        let with = tree("<html><body><div class=\"main_text\">本文</div></body></html>");
+        let without = tree("<html><body><p>x</p></body></html>");
+
+        let j = judge(&with, &without, true, false);
+        assert_eq!(j.regions["main_text"].presence, "reference_only");
+        assert_eq!(j.regions["after_text"].presence, "absent");
+        assert!(j.regions["after_text"].equal, "無い領域は不一致に数えない");
+
+        let j = judge(&without, &with, true, false);
+        assert_eq!(j.regions["main_text"].presence, "generated_only");
+    }
+
+    /// JSON の綴りは name() 由来。書き出して読み戻すと元に戻る。
+    #[test]
+    fn status_round_trips_through_json() {
+        for s in Status::ALL {
+            let json = serde_json::to_string(&s).unwrap();
+            assert_eq!(json, format!("\"{}\"", s.name()));
+            assert_eq!(serde_json::from_str::<Status>(&json).unwrap(), s);
+        }
+    }
 }

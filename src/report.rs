@@ -151,8 +151,8 @@ pub fn compare_with_baseline(path: &Path, outcomes: &[Outcome]) -> usize {
         println!(
             "  [悪化] {} ({} → {})",
             o.zip.display(),
-            status_name(*old),
-            status_name(o.status)
+            old.name(),
+            o.status.name()
         );
     }
     if regressed.len() > 50 {
@@ -161,20 +161,10 @@ pub fn compare_with_baseline(path: &Path, outcomes: &[Outcome]) -> usize {
     regressed.len()
 }
 
-/// JSON に出るのと同じ綴り（基準ファイルと突き合わせるときの表示に使う）
-fn status_name(s: Status) -> &'static str {
-    match s {
-        Status::Exact => "exact",
-        Status::Equivalent => "equivalent",
-        Status::Different => "different",
-        Status::Error => "error",
-    }
-}
-
 /// 1 ペアの検査結果を人向けに出す
 pub fn explain(pair: &Pair, outcome: &Outcome) {
     println!("参照: {}", outcome.html.display());
-    println!("状態: {}", status_name(outcome.status));
+    println!("状態: {}", outcome.status.name());
     if let Some(e) = &outcome.error {
         println!("エラー: {e}");
         return;
@@ -218,14 +208,5 @@ mod tests {
             generalize("html > body > div.main_text > p[12] > br[3]"),
             "html > body > div.main_text > p > br"
         );
-    }
-
-    /// 基準ファイルに書く綴りと JSON の綴りが食い違うと、突き合わせが静かに壊れる。
-    #[test]
-    fn status_name_matches_the_json_spelling() {
-        for s in Status::ALL {
-            let json = serde_json::to_string(&s).unwrap();
-            assert_eq!(json, format!("\"{}\"", status_name(s)));
-        }
     }
 }
